@@ -1,8 +1,20 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD_DIR="$ROOT/.build/release"
+VERSION="$(<"$ROOT/VERSION")"
+BUILD_DIR="$(swift build -c release --package-path "$ROOT" --show-bin-path)"
+SIGNING_IDENTITY="${MUSICSHUFFLE_SIGNING_IDENTITY:--}"
+TEAM_ID="${MUSICSHUFFLE_TEAM_ID:-}"
+if [[ "$SIGNING_IDENTITY" != "-" && -z "$TEAM_ID" ]]; then
+  TEAM_ID="$(security find-certificate -c "$SIGNING_IDENTITY" -p \
+    | openssl x509 -noout -subject -nameopt multiline \
+    | sed -nE 's/^ *organizationalUnitName *= *([A-Z0-9]{10})$/\1/p' || true)"
+fi
+if [[ "$SIGNING_IDENTITY" != "-" && ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+  echo 'Set MUSICSHUFFLE_TEAM_ID to the Apple Team ID for this signing identity.' >&2
+  exit 1
+fi
 APP_DIR="$ROOT/outputs/MusicShuffle.app"
 ICONSET_DIR="$ROOT/work/MusicShuffle.iconset"
 WIDGET_DIR="$APP_DIR/Contents/PlugIns/MusicShuffleWidget.appex"
@@ -66,12 +78,55 @@ cat > "$WIDGET_DIR/Contents/Info.plist" <<'WIDGET_PLIST'
 WIDGET_PLIST
 
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
-swiftc -parse-as-library -target arm64-apple-macosx14.0 -sdk "$SDK_PATH" \
+swiftc -parse-as-library -target "$(uname -m)-apple-macosx14.0" -sdk "$SDK_PATH" \
   -module-name MusicShuffleWidget -framework SwiftUI -framework WidgetKit \
   -o "$WIDGET_DIR/Contents/MacOS/MusicShuffleWidget" \
   "$ROOT/WidgetSources/MusicShuffleWidget.swift"
 chmod +x "$WIDGET_DIR/Contents/MacOS/MusicShuffleWidget"
 
-/usr/bin/xattr -cr "$APP_DIR" 2>/dev/null || true
-codesign --force --deep --sign - "$APP_DIR"
+HOST_PLIST="$APP_DIR/Contents/Info.plist"
+WIDGET_PLIST="$WIDGET_DIR/Contents/Info.plist"
+for plist in "$HOST_PLIST" "$WIDGET_PLIST"; do
+  plutil -replace CFBundleShortVersionString -string "$VERSION" "$plist"
+  plutil -replace CFBundleVersion -string "$VERSION" "$plist"
+  plutil -lint "$plist"
+done
+
+SIGN_OPTIONS=()
+WIDGET_ENTITLEMENTS="$ROOT/work/MusicShuffleWidget.entitlements"
+rm -f "$WIDGET_ENTITLEMENTS"
+plutil -create xml1 "$WIDGET_ENTITLEMENTS"
+/usr/libexec/PlistBuddy -c 'Add :com.apple.security.app-sandbox bool true' "$WIDGET_ENTITLEMENTS"
+
+if [[ "$SIGNING_IDENTITY" != "-" ]]; then
+  APP_GROUP="$TEAM_ID.app.musicshuffle"
+  HOST_ENTITLEMENTS="$ROOT/work/MusicShuffle.entitlements"
+  rm -f "$HOST_ENTITLEMENTS"
+  plutil -create xml1 "$HOST_ENTITLEMENTS"
+  for entitlements in "$HOST_ENTITLEMENTS" "$WIDGET_ENTITLEMENTS"; do
+    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups array' "$entitlements"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups:0 string $APP_GROUP" "$entitlements"
+  done
+  for plist in "$HOST_PLIST" "$WIDGET_PLIST"; do
+    plutil -insert MusicShuffleAppGroupIdentifier -string "$APP_GROUP" "$plist"
+  done
+  SIGN_OPTIONS=(--options runtime --timestamp)
+  HOST_OPTIONS=(--entitlements "$HOST_ENTITLEMENTS")
+else
+  HOST_OPTIONS=()
+fi
+
+/usr/bin/xattr -cr "$APP_DIR"
+codesign --force --sign "$SIGNING_IDENTITY" "${SIGN_OPTIONS[@]}" --entitlements "$WIDGET_ENTITLEMENTS" "$WIDGET_DIR"
+codesign --force --sign "$SIGNING_IDENTITY" "${SIGN_OPTIONS[@]}" "${HOST_OPTIONS[@]}" "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
+if [[ "$SIGNING_IDENTITY" != "-" ]]; then
+  for bundle in "$APP_DIR" "$WIDGET_DIR"; do
+    actual_team="$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+    if [[ "$actual_team" != "$TEAM_ID" ]]; then
+      echo "Expected team $TEAM_ID for $bundle, found $actual_team." >&2
+      exit 1
+    fi
+  done
+fi
 echo "Built $APP_DIR"
