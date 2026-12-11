@@ -4,7 +4,7 @@ A compact SwiftUI Apple Music shuffle wheel for macOS, with a WidgetKit companio
 
 MusicShuffle is a small native Swift/SwiftUI menubar app for shuffling through a personal Apple Music library — a tactile iPod Shuffle-style wheel with a WidgetKit companion. This repository is an early dogfood MVP.
 
-This project is an early dogfood MVP. It is not yet App Store-ready: production distribution still needs Apple Developer signing, MusicKit entitlements, sandbox review, and a release pipeline.
+This project is an early dogfood MVP. It is not yet App Store-ready: production distribution still needs Apple Developer signing, MusicKit App Service registration, sandbox review, and a release pipeline.
 
 ## What This MVP Fixes
 
@@ -20,6 +20,18 @@ This project is an early dogfood MVP. It is not yet App Store-ready: production 
 - macOS 14+ (Sonoma or later)
 - Xcode 16+ or Swift 6+
 - Active Apple Music subscription
+
+## Download
+
+A public macOS ZIP is pending MusicKit verification on another Mac. Each user
+needs their own Apple Music subscription. The release build requires a
+team-signed App ID with the MusicKit App Service enabled.
+
+When a verified ZIP appears in [Releases](https://github.com/elliotreich/musicshuffle-macos/releases):
+
+1. Unzip it and drag **MusicShuffle.app** into **Applications**.
+2. Open the app. If macOS cannot verify an unnotarized build, click **Done**.
+3. Go to **System Settings → Privacy & Security**, click **Open Anyway**, and confirm.
 
 ## Build & Run
 
@@ -41,7 +53,7 @@ open Package.swift
 
 The build script creates a local app bundle under `outputs/` as a generated artifact. That directory is intentionally ignored by Git; the installed dogfood copy lives at `/Applications/MusicShuffle.app`.
 
-The first launch asks macOS for Apple Music access. The app requires a signed-in Apple Music account and MusicKit capability/entitlement in a production Developer ID build; the local unsigned build is intended for personal dogfooding on this Mac.
+The first launch asks macOS for Apple Music access. The app requires a signed-in Apple Music account and a bundle identifier registered for the MusicKit App Service. The default local build uses ad-hoc signing.
 
 `Preview/index.html` is a static visual preview of the same panel if you want to inspect the direction without launching the native app.
 
@@ -56,7 +68,7 @@ A future test target could cover the paginated library reads and playback state 
 
 ## Maintenance
 
-- **Bundle ID / signing:** change the identifier in `Package.swift` / `Scripts/build_app.sh` and sign with your own Apple Developer team before distributing.
+- **Bundle ID and signing.** The host App ID is `com.elliotreich.MusicShuffle`. For a signed archive, set `MUSICSHUFFLE_SIGNING_IDENTITY` and run `./Scripts/build-release.sh`. Set `MUSICSHUFFLE_TEAM_ID` explicitly if passing a certificate fingerprint. The host and sandboxed widget share `<TeamID>.app.musicshuffle`.
 - **Widget:** `WidgetSources/MusicShuffleWidget.swift` — shares the same source bundle; rebuild after changes.
 - **Updates:** `git pull && ./Scripts/build_app.sh` — no data migration; settings are in `UserDefaults`.
 
