@@ -5,13 +5,30 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(<"$ROOT/VERSION")"
 DIST="$ROOT/outputs"
 APP="$DIST/MusicShuffle.app"
-ARCHIVE="MusicShuffle-$VERSION-macOS.zip"
+usage() {
+  echo "Usage: $0 --test | --public" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  --test) ARCHIVE="MusicShuffle-$VERSION-macOS-test.zip" ;;
+  --public)
+    ARCHIVE="MusicShuffle-$VERSION-macOS.zip"
+    : "${MUSICSHUFFLE_NOTARY_PROFILE:?Set MUSICSHUFFLE_NOTARY_PROFILE to an existing notarytool keychain profile.}"
+    ;;
+  *) usage ;;
+esac
+[[ "$#" -eq 1 ]] || usage
 
 if [[ -z "${MUSICSHUFFLE_SIGNING_IDENTITY:-}" || "${MUSICSHUFFLE_SIGNING_IDENTITY}" == "-" ]]; then
   echo 'Set MUSICSHUFFLE_SIGNING_IDENTITY to an Apple code-signing identity.' >&2
   exit 1
 fi
 
+if [[ "$1" == "--public" && "${MUSICSHUFFLE_SIGNING_IDENTITY}" == "Apple Development:"* ]]; then
+  echo 'Public distribution requires a Developer ID Application certificate.' >&2
+  exit 1
+fi
 "$BASH" "$ROOT/Scripts/build_app.sh"
 signature="$(codesign -dv --verbose=4 "$APP" 2>&1)"
 if ! grep -Eq '^Authority=(Apple Development|Developer ID Application):' <<< "$signature"; then
@@ -19,6 +36,25 @@ if ! grep -Eq '^Authority=(Apple Development|Developer ID Application):' <<< "$s
   exit 1
 fi
 cd "$DIST"
-ditto -c -k --keepParent "$APP" "$ARCHIVE"
+partial="$(mktemp "$DIST/.release.XXXXXXXX")"
+trap 'rm -f "$partial"' EXIT
+if [[ "$1" == "--public" ]]; then
+  if ! grep -q '^Authority=Developer ID Application:' <<< "$signature"; then
+    echo 'Public distribution requires a Developer ID Application certificate.' >&2
+    exit 1
+  fi
+  ditto -c -k --keepParent "$APP" "$partial"
+  # notarytool requires the archive extension; rename the temporary archive only.
+  mv "$partial" "$partial.zip"
+  partial="$partial.zip"
+  xcrun notarytool submit "$partial" --keychain-profile "${MUSICSHUFFLE_NOTARY_PROFILE}" --wait
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  spctl --assess --type execute "$APP"
+  rm -f "$partial"
+fi
+ditto -c -k --keepParent "$APP" "$partial"
+unzip -tq "$partial"
+mv "$partial" "$ARCHIVE"
 shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
-cat "$ARCHIVE.sha256"
+shasum -a 256 -c "$ARCHIVE.sha256"

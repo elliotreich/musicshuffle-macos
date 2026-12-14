@@ -30,8 +30,7 @@ team-signed App ID with the MusicKit App Service enabled.
 When a verified ZIP appears in [Releases](https://github.com/elliotreich/musicshuffle-macos/releases):
 
 1. Unzip it and drag **MusicShuffle.app** into **Applications**.
-2. Open the app. If macOS cannot verify an unnotarized build, click **Done**.
-3. Go to **System Settings → Privacy & Security**, click **Open Anyway**, and confirm.
+2. Open the app and allow Apple Music access when macOS asks. If Gatekeeper rejects the public package, do not bypass it; report the failed verification.
 
 ## Build & Run
 
@@ -68,10 +67,14 @@ A future test target could cover the paginated library reads and playback state 
 
 ## Maintenance
 
-- **Bundle ID and signing.** The host App ID is `com.elliotreich.MusicShuffle`. For a signed archive, set `MUSICSHUFFLE_SIGNING_IDENTITY` and run `./Scripts/build-release.sh`. Set `MUSICSHUFFLE_TEAM_ID` explicitly if passing a certificate fingerprint. The host and sandboxed widget share `<TeamID>.app.musicshuffle`.
+- **Bundle ID and signing.** The host App ID is `com.elliotreich.MusicShuffle`. For a developer-only signed archive, set `MUSICSHUFFLE_SIGNING_IDENTITY` and run `./Scripts/build-release.sh --test`. Set `MUSICSHUFFLE_TEAM_ID` explicitly if passing a certificate fingerprint. The host and sandboxed widget share `<TeamID>.app.musicshuffle`.
 - **Widget:** `WidgetSources/MusicShuffleWidget.swift` — shares the same source bundle; rebuild after changes.
 - **Updates:** `git pull && ./Scripts/build_app.sh` — no data migration; settings are in `UserDefaults`.
 
 ## Repository Status
 
 This project is published under the MIT License at https://github.com/elliotreich/musicshuffle-macos.
+
+### Public distribution gate
+
+Run `./Scripts/build-release.sh --public` only after the exact App ID has MusicKit enabled and a signed build can authorize and play on a second Mac. This mode needs a Developer ID Application identity and an existing `notarytool` keychain profile named by `MUSICSHUFFLE_NOTARY_PROFILE`. It submits the signed app to Apple for notarization, staples and validates the ticket, checks Gatekeeper, then creates the ZIP and checksum. It does not publish a GitHub release. Do not distribute the `--test` ZIP as a release.
